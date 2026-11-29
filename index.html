@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rotating Clock</title>
+<style>
+  @font-face {
+    font-family: "Akzidenz Ext";
+    src: url("AKZIDENZGROTESK-EXTENDED.OTF") format("opentype");
+    font-display: block;
+  }
+
+  :root {
+    --bg: #fff;
+    --black: #000;
+    --white: #fff;
+    --D: min(100vw, 100vh);   /* 원 지름 */
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    overflow: hidden;
+  }
+
+  body { font-family: "Akzidenz Ext", sans-serif; }
+
+  .stage {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    background: var(--bg);
+    transition: filter .4s;
+  }
+
+  .controls {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    display: flex;
+    gap: 12px;
+  }
+
+  .toggle {
+    width: 72px;
+    height: 72px;
+    padding: 0;
+    border: 1px solid #000;
+    border-radius: 50%;
+    background: #000;
+    color: #fff;
+    font: 11px/1 "Akzidenz Ext", sans-serif;
+    cursor: pointer;
+    transition: background-color .4s, color .4s, border-color .4s;
+  }
+
+  .toggle:focus-visible { outline: 2px solid #888; outline-offset: 3px; }
+
+  body.is-inverted { background: #000; }
+  body.is-inverted .stage { filter: invert(1); }
+  body.is-inverted .toggle { background: #fff; color: #000; border-color: #fff; }
+
+  .clock {
+    position: relative;
+    width: var(--D);
+    height: var(--D);
+    isolation: isolate;
+  }
+
+  /* 동심원 배경 (바깥 → 안, 흑백 교차) */
+  .band {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    border-radius: 50%;
+    translate: -50% -50%;
+  }
+
+  /* 쐐기 왼쪽 변을 경계로 한 마스크 (모양은 스크립트에서 지정) */
+  .mask {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* 각 링: 원 중심에 0x0 기준점 */
+  .ring {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+  }
+
+  /* 숫자 묶음: 원 중심을 축으로 회전 */
+  .num {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    will-change: transform;
+  }
+
+  /* 글자 하나씩 원의 곡선 위에 배치 */
+  .char {
+    position: absolute;
+    left: 0;
+    top: 0;
+    line-height: 1;
+    white-space: pre;
+    transform-origin: 0 0;
+  }
+
+  /* 12시 방향 쐐기: 안쪽 색을 전부 반전 */
+  .wedge {
+    position: absolute;
+    inset: -2%;          /* 원보다 크게 덮어야 가장자리 선이 안 생김 */
+    background: #fff;
+    mix-blend-mode: difference;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<main class="stage">
+  <div class="clock" id="clock">
+    <div class="wedge" id="wedge"></div>
+  </div>
+</main>
+
+<div class="controls">
+  <button class="toggle" id="sound" type="button">SOUND</button>
+  <button class="toggle" id="toggle" type="button" aria-pressed="false">INVERT</button>
+</div>
+
+<script>
+  const MONTHS = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+  const DAYS   = ["SUN","MON","TUE","WED","THU","FRI","SAT"];
+
+  const pad = n => String(n).padStart(2, "0");
+  const mod = (n, m) => ((n % m) + m) % m;
+
+  /* 12시 방향 쐐기의 절반 각도(도) */
+  const WEDGE = 19.4;
+
+  /* 숫자 사이 최소 간격 (글자 높이 대비 비율). 줄이면 더 많이 들어감 */
+  const GAP = 0.38;
+
+  /*
+   * 링 설정 (바깥 → 안). 길이 값은 모두 원 지름 대비 비율
+   *  edge   : 배경 원의 반지름
+   *  radius : 글자 중심이 놓이는 반지름
+   *  size   : 글자 높이
+   *  tween  : 값이 바뀔 때 회전하는 시간(ms)
+   *  label  : 현재에서 k칸 떨어진 값
+   *  since  : 현재 값이 시작된 시각
+   *  loop   : (선택) 이 개수만큼만 한 번씩, 원 전체에 같은 간격으로 배치
+   */
+  const RINGS = [
+    {
+      color: "black",
+      edge: 0.500, radius: 0.4745, size: 0.031, tween: 900, loop: 12,
+      label: (now, k) => MONTHS[mod(now.getMonth() + k, 12)],
+      since: now => new Date(now.getFullYear(), now.getMonth(), 1),
+    },
+    {
+      color: "white",
+      edge: 0.449, radius: 0.4205, size: 0.035, tween: 900,
+      label: (now, k) => {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
+        return `${pad(d.getDate())} ${DAYS[d.getDay()]}`;
+      },
+      since: now => new Date(now.getFullYear(), now.getMonth(), now.getDate()),
+    },
+    {
+      color: "black",
+      edge: 0.392, radius: 0.327, size: 0.086, tween: 900,
+      label: (now, k) => pad(mod(now.getHours() + k, 24)),
+      since: now => new Date(now).setMinutes(0, 0, 0),
+    },
+    {
+      color: "white",
+      edge: 0.264, radius: 0.215, size: 0.047, tween: 700,
+      label: (now, k) => pad(mod(now.getMinutes() + k, 60)),
+      since: now => new Date(now).setSeconds(0, 0),
+    },
+    {
+      color: "black",
+      edge: 0.168, radius: 0.137, size: 0.036, tween: 700,
+      label: (now, k) => pad(mod(now.getSeconds() + k, 60)),
+      since: now => new Date(now).setMilliseconds(0),
+    },
+  ];
+
+  const clockEl = document.getElementById("clock");
+  const wedgeEl = document.getElementById("wedge");
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeInOut = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
+
+  /* 명암 반전 버튼 */
+  const toggleEl = document.getElementById("toggle");
+  toggleEl.addEventListener("click", () => {
+    const on = document.body.classList.toggle("is-inverted");
+    toggleEl.setAttribute("aria-pressed", on);
+  });
+
+  /* ── 초 소리 ─────────────────────────────── */
+  const VOLUME = 0.6;   // 전체 음량 (0 ~ 1)
+  const DELAY  = 0.3;   // 초가 바뀐 뒤 소리가 나기까지의 시간(초)
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const audio = AudioCtx ? new AudioCtx() : null;
+  const soundEl = document.getElementById("sound");
+  let muted = true;     // 처음에는 음소거
+  let noise = null;
+
+  /* 버튼에는 누르면 일어날 동작을 표시 */
+  const audible = () => !muted && audio?.state === "running";
+  const showSoundState = () => {
+    soundEl.textContent = audible() ? "MUTE" : "SOUND";
+    soundEl.setAttribute("aria-label", audible() ? "음소거" : "소리 켜기");
+  };
+
+  soundEl.addEventListener("click", async () => {
+    if (audible()) {
+      muted = true;
+    } else {
+      muted = false;
+      await audio?.resume();
+    }
+    showSoundState();
+  });
+
+  audio?.addEventListener("statechange", showSoundState);
+  showSoundState();
+
+  /* 아주 짧은 소리 하나: 순간적으로 커졌다가 빠르게 사라짐 */
+  function blip(ctx, source, when, peak, length) {
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(peak * VOLUME, when + 0.0006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + length);
+    source.connect(gain).connect(ctx.destination);
+    source.start(when);
+    source.stop(when + length + 0.01);
+  }
+
+  /*
+   * 청축 키보드 느낌의 딸깍.
+   * 누를 때 "딸" + 조금 뒤 "깍". 각각 날카로운 노이즈와 금속성 울림으로 구성
+   */
+  function tick(ctx, when) {
+    if (!noise || noise.sampleRate !== ctx.sampleRate) {
+      noise = ctx.createBuffer(1, ctx.sampleRate * 0.2, ctx.sampleRate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    const pitch = 0.97 + Math.random() * 0.06;   // 매번 아주 조금 다르게
+
+    for (const [delay, level, tone] of [[0, 1, 1], [0.065, 0.6, 1.18]]) {
+      const start = when + delay;
+
+      /* 날카로운 클릭 */
+      const source = ctx.createBufferSource();
+      source.buffer = noise;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "highpass";
+      filter.frequency.value = 3500 * tone * pitch;
+      filter.connect(ctx.destination);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.7 * level * VOLUME, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.012);
+      source.connect(gain).connect(filter);
+      source.start(start);
+      source.stop(start + 0.02);
+
+      /* 금속성 "쨍" 울림 */
+      for (const [freq, peak, length] of [[4200, 0.22, 0.028], [6900, 0.14, 0.018], [2300, 0.1, 0.022]]) {
+        const osc = ctx.createOscillator();
+        osc.frequency.value = freq * tone * pitch;
+        blip(ctx, osc, start, peak * level, length);
+      }
+    }
+  }
+
+  let lastSecond = null;
+  function playSecond(now) {
+    const second = Math.floor(now / 1000);
+    if (second === lastSecond) return;
+    if (lastSecond !== null && audible()) {
+      tick(audio, audio.currentTime + DELAY);
+    }
+    lastSecond = second;
+  }
+
+  /* 쐐기 모양 */
+  {
+    const dx = Math.tan(WEDGE * Math.PI / 180) * 50;
+    wedgeEl.style.clipPath = `polygon(50% 50%, ${50 - dx}% 0, ${50 + dx}% 0)`;
+  }
+
+  /* 폰트 실측값: 대문자(숫자) 높이, 세로 중앙 보정, 글자 폭 */
+  const ctx = document.createElement("canvas").getContext("2d");
+  let CAP = 0.72, SHIFT = 0;
+  const widthCache = new Map();
+
+  function measureFont() {
+    ctx.font = '1000px "Akzidenz Ext"';
+    const m = ctx.measureText("H");
+    CAP = m.actualBoundingBoxAscent / 1000;
+    const asc = m.fontBoundingBoxAscent / 1000;
+    const desc = m.fontBoundingBoxDescent / 1000;
+    const baseline = (1 - (asc + desc)) / 2 + asc;   // line-height:1 기준
+    SHIFT = 0.5 - (baseline - CAP / 2);
+  }
+
+  /* 글자 높이 1일 때의 글자 폭 */
+  function unitWidth(text) {
+    if (!widthCache.has(text)) {
+      ctx.font = '1000px "Akzidenz Ext"';
+      widthCache.set(text, ctx.measureText(text).width / 1000 / CAP);
+    }
+    return widthCache.get(text);
+  }
+
+  /*
+   * 링의 각도 배치를 정함. angle(j) = 현재에서 j칸 뒤 값의 각도.
+   * 12시에서 시계방향으로 한 바퀴를 채움. 현재 값의 양옆은 쐐기를 피하고,
+   * 나머지는 같은 간격으로 배치. count = 한 바퀴에 들어가는 개수
+   */
+  function setLayout(ring, now) {
+    if (ring.loop) {          // 정해진 개수를 원 한 바퀴에 같은 간격으로
+      ring.count = ring.loop;
+      ring.angle = j => j * 360 / ring.loop;
+      return;
+    }
+    const deg = len => len / ring.radius * 180 / Math.PI;
+    const gap = ring.size * GAP;
+    let widest = 0;
+    for (let k = 0; k < 60; k++) {
+      widest = Math.max(widest, unitWidth(ring.label(now, k)) * ring.size);
+    }
+    const first = Math.max(
+      deg(widest + gap),
+      WEDGE + deg(widest / 2 + gap * 0.3)     // 첫 이웃은 쐐기 바깥에
+    );
+    const half = Math.floor(((360 - 2 * first) / deg(widest + gap) + 1) / 2);
+    const step = (360 - 2 * first) / (2 * half - 1);
+
+    ring.count = 2 * half + 1;
+    ring.angle = j =>
+      j === 0 ? 0 :
+      j === ring.count ? 360 :
+      first + (j - 1) * step;
+  }
+
+  /* 글자를 하나씩 나눠 반지름을 따라 휘어지게 배치 */
+  function setCurvedText(span, ring, text) {
+    const fontPerD = ring.size / CAP;            // 글자 크기 (원 지름 대비)
+    ctx.font = '1000px "Akzidenz Ext"';
+    const width = str => ctx.measureText(str).width / 1000 * fontPerD;
+    const total = width(text);
+
+    span.replaceChildren(...[...text].map((ch, i) => {
+      const center = width(text.slice(0, i + 1)) - width(ch) / 2 - total / 2;
+      const deg = center / ring.radius * 180 / Math.PI;
+      const el = document.createElement("span");
+      el.className = "char";
+      el.textContent = ch;
+      el.style.transform =
+        `rotate(${deg}deg) translateY(calc(var(--D) * ${-ring.radius})) ` +
+        `translate(-50%, -50%) translateY(${SHIFT}em)`;
+      return el;
+    }));
+  }
+
+  /* 12시 기준 from ~ to 각도의 부채꼴 모양 */
+  function sector(...angles) {
+    const points = angles.map(deg => {
+      const rad = deg * Math.PI / 180;
+      return `${50 + 80 * Math.sin(rad)}% ${50 - 80 * Math.cos(rad)}%`;
+    });
+    return `polygon(50% 50%, ${points.join(", ")})`;
+  }
+
+  function build() {
+    measureFont();
+    for (const ring of RINGS) {
+      const band = document.createElement("div");
+      band.className = "band";
+      band.style.width = band.style.height = `${ring.edge * 200}%`;
+      band.style.background = `var(--${ring.color})`;
+      clockEl.insertBefore(band, wedgeEl);
+    }
+
+    const now = new Date();
+    for (const ring of RINGS) {
+      setLayout(ring, now);
+
+      /* clip 이 있으면 그 부채꼴 안에서만 보이는 묶음 */
+      const group = clip => {
+        const el = document.createElement("div");
+        el.className = "ring";
+        el.style.color = ring.color === "black" ? "var(--white)" : "var(--black)";
+        if (!clip) {
+          clockEl.insertBefore(el, wedgeEl);
+        } else {
+          const mask = document.createElement("div");
+          mask.className = "mask";
+          mask.style.clipPath = clip;
+          mask.appendChild(el);
+          clockEl.insertBefore(mask, wedgeEl);
+        }
+        return el;
+      };
+
+      ring.items = [];
+      /* k: 놓이는 칸, offset: 표시할 값 (현재에서 몇 칸 뒤) */
+      const add = (parent, k, offset = k) => {
+        const span = document.createElement("span");
+        span.className = "num";
+        parent.appendChild(span);
+        ring.items.push({ k, offset, span });
+      };
+
+      const main = group();
+      const last = ring.count - 1;
+      for (let k = 0; k < ring.count; k++) {
+        if (ring.loop || k < last) add(main, k);
+      }
+      if (!ring.loop) {
+        /* 선을 넘는 칸: 지난 값은 선 안쪽에서 사라지고, 새 값은 선 바깥에서 생김 */
+        add(group(sector(-WEDGE, 0, 90)), last, -1);
+        add(group(sector(-180, -90, -WEDGE)), last);
+      }
+    }
+  }
+
+  function frame() {
+    const now = new Date();
+    playSecond(now);
+
+    for (const ring of RINGS) {
+      const since = +ring.since(now);
+
+      if (ring.key !== since) {
+        ring.key = since;
+        const fontSize = ring.size / CAP;
+        for (const { offset, span } of ring.items) {
+          span.style.fontSize = `calc(var(--D) * ${fontSize})`;
+          setCurvedText(span, ring, ring.label(now, offset));
+        }
+      }
+
+      const t = easeInOut(Math.min(1, (now - since) / ring.tween));
+
+      for (const { k, span } of ring.items) {
+        const angle = lerp(ring.angle(k + 1), ring.angle(k), t);
+        span.style.transform = `rotate(${angle}deg)`;
+      }
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  document.fonts.load('100px "Akzidenz Ext"').finally(() => {
+    build();
+    frame();
+  });
+</script>
+</body>
+</html>
