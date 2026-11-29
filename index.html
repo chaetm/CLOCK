@@ -22,7 +22,7 @@
     overflow: hidden;
   }
 
-  html { background: #fff; }
+  html { background: #000; }
 
   body { font-family: "Akzidenz Ext", sans-serif; }
 
@@ -147,13 +147,13 @@
    */
   const RINGS = [
     {
-      color: "black",
+      color: "white",
       edge: 0.500, radius: 0.4745, size: 0.031, tween: 900, loop: 12,
       label: (now, k) => MONTHS[mod(now.getMonth() + k, 12)],
       since: now => new Date(now.getFullYear(), now.getMonth(), 1),
     },
     {
-      color: "white",
+      color: "black",
       edge: 0.449, radius: 0.4205, size: 0.035, tween: 900,
       label: (now, k) => {
         const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
@@ -162,19 +162,19 @@
       since: now => new Date(now.getFullYear(), now.getMonth(), now.getDate()),
     },
     {
-      color: "black",
+      color: "white",
       edge: 0.392, radius: 0.327, size: 0.086, tween: 900,
       label: (now, k) => pad(mod(now.getHours() + k, 24)),
       since: now => new Date(now).setMinutes(0, 0, 0),
     },
     {
-      color: "white",
+      color: "black",
       edge: 0.264, radius: 0.215, size: 0.047, tween: 700,
       label: (now, k) => pad(mod(now.getMinutes() + k, 60)),
       since: now => new Date(now).setSeconds(0, 0),
     },
     {
-      color: "black",
+      color: "white",
       edge: 0.168, radius: 0.137, size: 0.036, tween: 700,
       label: (now, k) => pad(mod(now.getSeconds() + k, 60)),
       since: now => new Date(now).setMilliseconds(0),
@@ -234,7 +234,7 @@
       const whites = [];
       for (let n = 0; n < cuts.length - 1; n++) {
         const mid = (cuts[n] + cuts[n + 1]) / 2;
-        const white = (!band || band.color === "white")
+        const white = (band?.color === "white")
           !== (!!band && mid < wedge)
           !== (mid < swept);
         if (!white) continue;
