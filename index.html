@@ -16,6 +16,11 @@
     --D: min(100vw, 100vh);   /* 원 지름 */
   }
 
+  /* 휴대폰: 주소창을 뺀 실제 보이는 높이 기준 */
+  @supports (height: 100dvh) {
+    :root { --D: min(100vw, 100dvh); }
+  }
+
   * { margin: 0; padding: 0; box-sizing: border-box; }
 
   html, body {
@@ -234,7 +239,9 @@
    */
   function paintBackground() {
     const ratio = devicePixelRatio || 1;
-    const w = innerWidth, h = innerHeight;
+    /* 캔버스가 실제로 화면에 표시되는 크기. 다른 값을 쓰면 늘어나서 원이 눌려 보임 */
+    const box = backdropEl.getBoundingClientRect();
+    const w = box.width, h = box.height;
     if (backdropEl.width !== Math.round(w * ratio) || backdropEl.height !== Math.round(h * ratio)) {
       backdropEl.width = Math.round(w * ratio);
       backdropEl.height = Math.round(h * ratio);
@@ -247,7 +254,9 @@
     paint.fillStyle = "#fff";
 
     const D = clockEl.clientWidth;
-    const cx = w / 2, cy = h / 2;
+    const face = clockEl.getBoundingClientRect();          // 글자 원과 같은 중심
+    const cx = face.left + face.width / 2 - box.left;
+    const cy = face.top + face.height / 2 - box.top;
     const FULL = Math.PI * 2;
     const start = (-90 - WEDGE) * Math.PI / 180;           // 쐐기 왼쪽 선
     const wedge = 2 * WEDGE * Math.PI / 180;               // 쐐기 폭
@@ -318,6 +327,10 @@
     sweepFrame = requestAnimationFrame(step);
   });
 
+  /* 화면 회전, 주소창 접힘 등으로 크기가 바뀌면 다시 그림 */
+  const resized = new ResizeObserver(paintBackground);
+  resized.observe(backdropEl);
+  resized.observe(clockEl);
   addEventListener("resize", paintBackground);
   paintBackground();
 
