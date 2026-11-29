@@ -335,21 +335,16 @@
   /* 버튼에는 누르면 일어날 동작을 표시 */
   const audible = () => !muted && audio?.state === "running";
   const showSoundState = () => {
-    soundEl.textContent = audible() ? "MUTE" : "SOUND";
-    soundEl.setAttribute("aria-label", audible() ? "음소거" : "소리 켜기");
+    soundEl.textContent = muted ? "SOUND" : "MUTE";
+    soundEl.setAttribute("aria-label", muted ? "소리 켜기" : "음소거");
   };
 
   soundEl.addEventListener("click", async () => {
-    if (audible()) {
-      muted = true;
-    } else {
-      muted = false;
-      await audio?.resume();
-    }
+    muted = !muted;
     showSoundState();
+    if (!muted) await audio?.resume();
   });
 
-  audio?.addEventListener("statechange", showSoundState);
   showSoundState();
 
   /*
