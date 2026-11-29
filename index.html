@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rotating Clock</title>
+<title>NOW IN ROTATION</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <style>
   @font-face {
     font-family: "Akzidenz Ext";
@@ -30,6 +31,29 @@
     display: grid;
     place-items: center;
     height: 100%;
+  }
+
+  .info {
+    position: fixed;
+    left: 24px;
+    top: 24px;
+    color: #fff;
+    font-size: 11px;
+    line-height: 1.6;
+    mix-blend-mode: difference;   /* 배경과 반대색으로 보임 */
+  }
+
+  .title {
+    margin-bottom: 12px;
+    font-size: 18px;
+    font-weight: normal;
+    line-height: 1;
+  }
+
+  .info time {
+    display: block;
+    margin-top: 12px;
+    font-variant-numeric: tabular-nums;
   }
 
   .controls {
@@ -113,6 +137,12 @@
 
 <canvas class="backdrop" aria-hidden="true"></canvas>
 
+<header class="info">
+  <h1 class="title">NOW IN ROTATION</h1>
+  <p>REPUBLIC OF KOREA<br>37.5665° N<br>126.9780° E<br>UTC+09:00</p>
+  <time id="time">00:00:00</time>
+</header>
+
 <main class="stage">
   <div class="clock" id="clock"></div>
 </main>
@@ -140,7 +170,7 @@
    *  edge   : 배경 원의 반지름
    *  radius : 글자 중심이 놓이는 반지름
    *  size   : 글자 높이
-   *  tween  : 값이 바뀔 때 회전하는 시간(ms)
+   *  tween  : 값이 바뀔 때 회전하는 시간(ms). 바뀌는 시각에 딱 맞춰 끝남
    *  label  : 현재에서 k칸 떨어진 값
    *  since  : 현재 값이 시작된 시각
    *  loop   : (선택) 이 개수만큼만 한 번씩, 원 전체에 같은 간격으로 배치
@@ -293,12 +323,12 @@
 
   /* ── 초 소리 ─────────────────────────────── */
   const VOLUME = 0.6;   // 전체 음량 (0 ~ 1)
-  const DELAY  = 0.3;   // 초가 바뀐 뒤 소리가 나기까지의 시간(초)
+  const AHEAD  = 0.5;   // 다음 초의 소리를 몇 초 전에 미리 예약할지
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   const audio = AudioCtx ? new AudioCtx() : null;
   const soundEl = document.getElementById("sound");
-  let muted = true;     // 처음에는 음소거
+  let muted = false;    // 처음부터 소리 켜짐
   let noise = null;
 
   /* 버튼에는 누르면 일어날 동작을 표시 */
@@ -320,6 +350,18 @@
 
   audio?.addEventListener("statechange", showSoundState);
   showSoundState();
+
+  /*
+   * 브라우저는 보통 사용자가 한 번 누르기 전까지 소리를 막음.
+   * 열자마자 켜 보고, 막혀 있으면 첫 클릭·터치·키 입력 때 켬
+   * (소리 버튼은 위의 클릭 처리에서 직접 켜므로 제외)
+   */
+  audio?.resume();
+  const unlock = event => {
+    if (event.target !== soundEl && audio?.state !== "running") audio?.resume();
+  };
+  addEventListener("pointerup", unlock);
+  addEventListener("keydown", unlock);
 
   /* 아주 짧은 소리 하나: 순간적으로 커졌다가 빠르게 사라짐 */
   function blip(ctx, source, when, peak, length) {
@@ -370,14 +412,19 @@
     }
   }
 
-  let lastSecond = null;
+  /*
+   * 초가 바뀌는 순간에 정확히 들리도록, 다음 초의 소리를 미리 예약.
+   * 스피커로 나가기까지 걸리는 시간(outputLatency)만큼 앞당김
+   */
+  let scheduledSecond = null;
   function playSecond(now) {
-    const second = Math.floor(now / 1000);
-    if (second === lastSecond) return;
-    if (lastSecond !== null && audible()) {
-      tick(audio, audio.currentTime + DELAY);
-    }
-    lastSecond = second;
+    if (!audible()) return;
+    const second = Math.floor(now / 1000) + 1;        // 다음 초
+    const wait = (second * 1000 - now) / 1000;        // 남은 시간(초)
+    if (second === scheduledSecond || wait > AHEAD) return;
+    const latency = audio.outputLatency || audio.baseLatency || 0;
+    tick(audio, audio.currentTime + Math.max(0, wait - latency));
+    scheduledSecond = second;
   }
 
   /* 폰트 실측값: 대문자(숫자) 높이, 세로 중앙 보정, 글자 폭 */
@@ -508,23 +555,39 @@
     }
   }
 
+  /* 왼쪽 위에 표시하는 한국 시각 (00:00:00) */
+  const timeEl = document.getElementById("time");
+  const koreaTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Seoul",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hourCycle: "h23",
+  });
+
+  function showTime(now) {
+    const text = koreaTime.format(now);
+    if (timeEl.textContent !== text) timeEl.textContent = text;
+  }
+
   function frame() {
     const now = new Date();
     playSecond(now);
+    showTime(now);
 
     for (const ring of RINGS) {
-      const since = +ring.since(now);
+      /* 회전 시간만큼 앞선 시각을 기준으로 해서, 정각에 새 값이 제자리에 도착 */
+      const ahead = new Date(+now + ring.tween);
+      const since = +ring.since(ahead);
 
       if (ring.key !== since) {
         ring.key = since;
         const fontSize = ring.size / CAP;
         for (const { offset, span } of ring.items) {
           span.style.fontSize = `calc(var(--D) * ${fontSize})`;
-          setCurvedText(span, ring, ring.label(now, offset));
+          setCurvedText(span, ring, ring.label(ahead, offset));
         }
       }
 
-      const t = easeInOut(Math.min(1, (now - since) / ring.tween));
+      const t = easeInOut(Math.min(1, (ahead - since) / ring.tween));
 
       for (const { k, span } of ring.items) {
         const angle = lerp(ring.angle(k + 1), ring.angle(k), t);
