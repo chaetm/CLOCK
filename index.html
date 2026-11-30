@@ -337,12 +337,11 @@
   /* ── 초 소리 ─────────────────────────────── */
   const VOLUME = 0.6;   // 전체 음량 (0 ~ 1)
   const AHEAD  = 0.5;   // 다음 초의 소리를 몇 초 전에 미리 예약할지
-  const HIDDEN_AHEAD = 2.5;   // 다른 탭에 가 있을 때는 여유 있게 예약
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   const audio = AudioCtx ? new AudioCtx() : null;
   const soundEl = document.getElementById("sound");
-  let muted = false;    // 처음부터 소리 켜짐
+  let muted = true;     // 처음에는 음소거
   let noise = null;
 
   /* 버튼에는 누르면 일어날 동작을 표시 */
@@ -359,18 +358,6 @@
   });
 
   showSoundState();
-
-  /*
-   * 브라우저는 보통 사용자가 한 번 누르기 전까지 소리를 막음.
-   * 열자마자 켜 보고, 막혀 있으면 첫 클릭·터치·키 입력 때 켬
-   * (소리 버튼은 위의 클릭 처리에서 직접 켜므로 제외)
-   */
-  audio?.resume();
-  const unlock = event => {
-    if (event.target !== soundEl && audio?.state !== "running") audio?.resume();
-  };
-  addEventListener("pointerup", unlock);
-  addEventListener("keydown", unlock);
 
   /* 아주 짧은 소리 하나: 순간적으로 커졌다가 빠르게 사라짐 */
   function blip(ctx, source, when, peak, length) {
@@ -428,24 +415,14 @@
   let scheduledSecond = 0;      // 마지막으로 예약한 초
   function playSecond(now) {
     if (!audible()) return;
-    const ahead = document.hidden ? HIDDEN_AHEAD : AHEAD;
     const latency = audio.outputLatency || audio.baseLatency || 0;
     let second = Math.max(Math.floor(now / 1000) + 1, scheduledSecond + 1);
-    for (; second - now / 1000 <= ahead; second++) {
+    for (; second - now / 1000 <= AHEAD; second++) {
       const wait = second - now / 1000;               // 남은 시간(초)
       tick(audio, audio.currentTime + Math.max(0, wait - latency));
       scheduledSecond = second;
     }
   }
-
-  /*
-   * 다른 탭에 가면 화면 갱신(requestAnimationFrame)이 멈추므로,
-   * 소리는 백그라운드에서도 도는 워커 타이머로 예약
-   */
-  const timer = new Worker(URL.createObjectURL(
-    new Blob(["setInterval(() => postMessage(0), 100)"], { type: "text/javascript" })
-  ));
-  timer.onmessage = () => playSecond(Date.now());
 
   /* 폰트 실측값: 대문자(숫자) 높이, 세로 중앙 보정, 글자 폭 */
   const ctx = document.createElement("canvas").getContext("2d");
@@ -590,6 +567,7 @@
 
   function frame() {
     const now = new Date();
+    playSecond(+now);   // 다른 탭에 가면 화면 갱신이 멈춰 소리도 멈춤
     showTime(now);
 
     for (const ring of RINGS) {
